@@ -34,6 +34,14 @@
                                     groups="base.group_system"/>
                         </setting>
                     </block>
+                    <block title="部门同步" name="wecom_department_sync">
+                        <setting id="wecom_sync_department_setting" string="同步部门"
+                                 help="从企业微信同步部门名称、层级与排序；清单中缺失的部门归档而不删除。">
+                            <button name="%(wecom_sync_department_wizard_action)d"
+                                    type="action" string="同步部门" class="btn-link"
+                                    groups="base.group_system"/>
+                        </setting>
+                    </block>
                     <block title="同步与登录" name="wecom_behavior">
                         <setting id="wecom_sync_root_department_id_setting" string="同步根部门 ID"
                                  help="同步只处理该企业微信部门及其下级；默认 1 为企业微信根部门。">

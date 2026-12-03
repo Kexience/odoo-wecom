@@ -1,1 +1,2 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_wecom_sync_department_wizard_system,access.wecom.sync.department.wizard.system,model_wecom_sync_department_wizard,base.group_system,1,1,1,1

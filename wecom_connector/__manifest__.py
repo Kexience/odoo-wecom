@@ -11,6 +11,7 @@
     'depends': ['hr', 'web'],
     'data': [
         'security/ir.model.access.csv',
+        'views/wecom_sync_department_wizard_views.xml',
         'views/res_config_settings_views.xml',
     ],
     'license': 'LGPL-3',
