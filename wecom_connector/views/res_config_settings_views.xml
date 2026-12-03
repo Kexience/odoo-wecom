@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.wecom.connector</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="企业微信" string="企业微信" name="wecom_connector"
+                     groups="base.group_system">
+                    <block title="连接配置" name="wecom_connection">
+                        <setting id="wecom_corp_id_setting" string="CorpID"
+                                 help="企业微信管理后台「我的企业」页面中的企业 ID。">
+                            <field name="wecom_corp_id"/>
+                        </setting>
+                        <setting id="wecom_agent_id_setting" string="应用 AgentID"
+                                 help="企业微信自建应用的 AgentID。">
+                            <field name="wecom_agent_id"/>
+                        </setting>
+                        <setting id="wecom_app_secret_setting" string="应用 Secret"
+                                 help="用于读取应用可见范围内的部门与成员详情，以及静默登录换取成员身份。">
+                            <field name="wecom_app_secret" password="True"/>
+                        </setting>
+                        <setting id="wecom_contacts_secret_setting" string="通讯录同步 Secret"
+                                 help="仅用于读取全量部门 ID 和成员 UserID 清单。">
+                            <field name="wecom_contacts_secret" password="True"/>
+                        </setting>
+                    </block>
+                    <block title="联通测试" name="wecom_connection_test">
+                        <setting id="wecom_test_connection_setting" string="测试连接"
+                                 help="只读检查应用与通讯录凭证，不写入任何业务数据。">
+                            <button name="wecom_test_connection" type="object"
+                                    string="测试连接" class="btn-link"
+                                    groups="base.group_system"/>
+                        </setting>
+                    </block>
+                    <block title="同步与登录" name="wecom_behavior">
+                        <setting id="wecom_sync_root_department_id_setting" string="同步根部门 ID"
+                                 help="同步只处理该企业微信部门及其下级；默认 1 为企业微信根部门。">
+                            <field name="wecom_sync_root_department_id"/>
+                        </setting>
+                        <setting id="wecom_create_users_setting" string="同步时创建 Odoo 用户"
+                                 help="为没有 Odoo 账号的已激活员工创建普通内部用户。">
+                            <field name="wecom_create_users"/>
+                        </setting>
+                        <setting id="wecom_sso_enabled_setting" string="启用企业微信静默登录"
+                                 help="允许在企业微信内打开 /wecom/login 免密登录 Odoo。">
+                            <field name="wecom_sso_enabled"/>
+                        </setting>
+                        <setting id="wecom_sso_auto_create_users_setting" string="SSO 首次登录自动建用户"
+                                 help="企业微信用户首次静默登录时为其创建普通内部用户。">
+                            <field name="wecom_sso_auto_create_users"/>
+                        </setting>
+                        <setting id="wecom_job_number_attr_setting" string="工号属性名"
+                                 help="企业微信成员扩展属性中保存工号的属性名。">
+                            <field name="wecom_job_number_attr"/>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+</odoo>

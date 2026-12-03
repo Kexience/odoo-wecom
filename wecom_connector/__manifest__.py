@@ -1,0 +1,19 @@
+# -*- coding: utf-8 -*-
+# pylint: disable=missing-module-docstring,manifest-superfluous-key
+# 企业微信连接模块的清单定义。
+
+{
+    'name': 'WeCom Connector',
+    'version': '19.0.1.0.0',
+    'category': 'Human Resources',
+    'summary': '企业微信公司配置、通讯录同步与静默登录',
+    'author': 'lusheng',
+    'depends': ['hr', 'web'],
+    'data': [
+        'security/ir.model.access.csv',
+        'views/res_config_settings_views.xml',
+    ],
+    'license': 'LGPL-3',
+    'installable': True,
+    'application': False,
+}
