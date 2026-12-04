@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_users_form_inherit_wecom_connector" model="ir.ui.view">
+        <field name="name">res.users.form.inherit.wecom.connector</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="base.view_users_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='access_rights']" position="inside">
+                <group string="企业微信" groups="base.group_system">
+                    <field name="wecom_userid" readonly="1"/>
+                    <button name="%(wecom_bind_user_wizard_action)d"
+                            type="action" string="绑定企业微信"
+                            class="btn-link" groups="base.group_system"
+                            invisible="not id"
+                            context="{'default_user_id': id, 'default_company_id': company_id}"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>
