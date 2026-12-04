@@ -1,8 +1,15 @@
 # -*- coding: utf-8 -*-
-"""公司级企业微信配置与配置校验."""
+"""公司级企业微信配置、配置校验与每日人员同步入口."""
 
-from odoo import fields, models
+import logging
+import re
+
+from odoo import api, fields, models
 from odoo.exceptions import UserError
+
+from ..services import wecom_employee_sync
+
+_logger = logging.getLogger(__name__)
 
 
 class ResCompany(models.Model):
@@ -46,6 +53,26 @@ class ResCompany(models.Model):
         default='工号',
         help='企业微信成员扩展属性中保存工号的属性名。')
 
+    def _wecom_error_summary(self, error):
+        """生成不含 Secret 与 access token 的同步错误摘要.
+
+        cron 与手动同步向导共用本方法，保证两条错误展示路径的脱敏与截断
+        规则一致。Secret 与 ``access_token`` / ``corpsecret`` 的参数值先
+        替换为 ``***``，再截断到 500 字符。
+
+        :param error: 捕获到的异常。
+        :return: 脱敏后截断到 500 字符的字符串；``str(error)`` 为空时使用
+            异常类名。
+        """
+        self.ensure_one()
+        summary = str(error) or error.__class__.__name__
+        for secret in (self.wecom_app_secret, self.wecom_contacts_secret):
+            if secret:
+                summary = summary.replace(secret, '***')
+        summary = re.sub(r'(access_token=)[^\s&]+', r'\1***', summary)
+        summary = re.sub(r'(corpsecret=)[^\s&]+', r'\1***', summary)
+        return summary[:500]
+
     def _check_wecom_config(self, require_sso=False, role=None):
         """校验企业微信必填配置，不访问企业微信接口。
 
@@ -87,3 +114,59 @@ class ResCompany(models.Model):
         if missing:
             raise UserError(self.env._(
                 '企业微信配置不完整，缺少：%s', '、'.join(missing)))
+
+    @api.model
+    def _cron_wecom_sync_employees(self):
+        """定时同步所有已配置 CorpID 公司的人员.
+
+        每家公司使用独立保存点：失败只回滚当前公司的业务写入，后续公司
+        继续执行。失败日志在保存点回滚后单独写入，保证失败公司仍有记录；
+        错误摘要已截断并剔除 Secret、access token。
+
+        :return: 无返回值。
+        """
+        companies = self.sudo().search([('wecom_corp_id', '!=', False)])
+        for company in companies:
+            if not (company.wecom_corp_id or '').strip():
+                continue
+            started_at = fields.Datetime.now()
+            try:
+                with self.env.cr.savepoint():
+                    stats = wecom_employee_sync.sync_employees(company)
+            except UserError as error:
+                self._create_wecom_sync_log(
+                    company, started_at, 'failed', {}, error)
+                continue
+            except Exception as error:  # pylint: disable=broad-except
+                _logger.exception(
+                    '企业微信人员同步失败，公司 ID：%s', company.id)
+                self._create_wecom_sync_log(
+                    company, started_at, 'failed', {}, error)
+                continue
+            self._create_wecom_sync_log(
+                company, started_at, 'success', stats)
+
+    def _create_wecom_sync_log(self, company, started_at, result, stats,
+                               error=None):
+        """写入一条人员同步日志.
+
+        :param company: 本次同步的 ``res.company`` 记录。
+        :param started_at: 同步开始时间。
+        :param str result: ``success`` 或 ``failed``。
+        :param dict stats: ``sync_employees`` 返回的统计；失败时传空字典。
+        :param error: 失败时的异常；成功时为 None。
+        :return: 无返回值。
+        """
+        self.env['wecom.sync.log'].sudo().create({
+            'company_id': company.id,
+            'started_at': started_at,
+            'finished_at': fields.Datetime.now(),
+            'result': result,
+            'created_count': stats.get('created', 0),
+            'updated_count': stats.get('updated', 0),
+            'archived_count': stats.get('archived', 0),
+            'provisioned_count': stats.get('provisioned', 0),
+            'skipped_count': stats.get('skipped', 0),
+            'error_summary': (
+                company._wecom_error_summary(error) if error else False),
+        })

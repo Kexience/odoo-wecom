@@ -7,7 +7,8 @@ WeCom Connector
 本模块当前范围
 ==============
 
-目前实现公司级配置、设置页、只读 API 客户端与部门同步：
+目前实现公司级配置、设置页、只读 API 客户端、部门同步、人员同步、
+用户开通与手工绑定、同步日志和默认停用的每日 cron：
 
 - 在 ``res.company`` 增加企业微信 CorpID、应用 AgentID、应用 Secret、
   通讯录同步 Secret、同步根部门 ID、创建用户开关、SSO 开关、
@@ -21,14 +22,26 @@ WeCom Connector
   只读联通测试；该测试不写部门、员工或用户数据；
 - 在 ``hr.department`` 增加企业微信部门 ID、父 ID、排序与同步标记，由
   ``services/wecom_department_sync.py`` 按公司同步部门树；设置页提供仅
-  系统管理员可见、可用的「同步部门」向导。
+  系统管理员可见、可用的「同步部门」向导；
+- 在 ``hr.employee`` 增加企业微信 UserID、状态、所属部门、工号与同步
+  标记，在 ``res.users`` 增加企业微信 UserID 与同步停用标记；人员同步由
+  ``services/wecom_employee_sync.py`` 按公司 upsert，退出或清单缺失时
+  归档员工并停用用户；
+- ``services/wecom_user_provisioning.py`` 可为符合条件且没有账号的员工
+  创建普通内部用户；用户表单提供仅系统管理员可见的企业微信 UserID 和
+  「绑定企业微信」向导，用于绑定已有用户；
+- 新增 ``wecom.sync.log`` 记录定时同步结果，``data/ir_cron.xml`` 提供
+  每日一次、默认停用的人员同步 cron；
+- 提供 ``/wecom/login``、``/wecom/oauth/callback`` 静默登录、SSO 首次
+  登录自动建用户，以及 ``res.users._check_credentials`` 的一次性
+  ``wecom_oauth`` 凭证分支；MFA 仍按 Odoo 策略生效。
 
 尚未实现
 ========
 
-- 人员同步、用户开通与手工绑定；
-- ``/wecom/login``、``/wecom/oauth/callback`` 静默登录；
-- 定时任务、同步日志。
+- 真实企业微信凭证、可信 IP、可信域名与网页授权域名的部署侧联调
+  （tasks 7.3）；
+- 按 OpenSpec 流程归档本次 change（tasks 7.4）。
 
 安装
 ====
@@ -108,6 +121,113 @@ CorpID 与对应 Secret 的 SHA-256 指纹，凭证明细变更后旧 token 自�
 - 每家公司使用 ``with_company`` 并显式写 ``company_id``，多公司数据隔离；
   接口失败或覆盖校验失败时整次回滚。
 
+人员同步
+========
+
+人员同步按公司执行，入口为系统管理员在「设置 → 通用设置 → 企业微信」
+点击「同步人员」，或由默认停用的每日 cron 触发：
+
+- 通讯录 ``user/list_id`` 游标拉取全量 UserID/部门关系，按 UserID 去重并
+  只保留任一部门落在 ``wecom_sync_root_department_id`` 子树内的成员；
+- 应用 ``user/list`` 逐部门读取详情并按 UserID 去重；权威清单中每个成员
+  都必须有详情且姓名非空，否则在写库前整次失败；
+- 同步范围内非 1 的部门必须已由部门同步建立，否则提示先同步部门；根部门
+  1 不创建为 Odoo 部门；
+- 按 ``(company_id, wecom_userid)`` upsert，归档记录也参与匹配；员工映射
+  姓名、手机、工作邮箱（优先 ``biz_mail``，回退 ``email``）、性别、职位、
+  主部门、所属部门多对多和 ``wecom_status``；
+- 手机、邮箱、性别、职位只在企业微信返回对应键时写入；键缺失时保留
+  Odoo 原值，接口返回空值时清空为 ``False``，不写占位字符串；工号只在
+  扩展属性返回非空值时写入，返回空值或属性缺失时保留 Odoo 原值；
+- 工号写入 ``wecom_employee_no``，**绝不写 ``hr.employee.barcode``**：
+  Odoo 19 的条码全局唯一且限制为 1~18 个 ASCII 可见字符，企业微信工号
+  可能不满足，写入会导致整次同步回滚；
+- 状态 5 或权威清单缺失时归档员工；员工有用户且用户启用时停用用户并写
+  ``wecom_sync_deactivated=True``；重新出现时反归档员工，仅反激活由同步
+  停用的用户，管理员手工停用的账号保持停用；
+- 状态 2/4 保留员工启用并记录状态，供后续 SSO 拒绝；
+- 写库（含可选用户开通）包在一个保存点内，接口与校验全部在写库前完成，
+  失败整次回滚；每家公司使用 ``with_company`` 并显式写 ``company_id``。
+
+用户开通与手工绑定
+==================
+
+``company.wecom_create_users`` 默认关闭。启用后，人员同步会为“已激活、
+已同步、active、``wecom_status=1``、没有 ``user_id``”的员工创建普通内部
+用户：
+
+- ``login`` 与 ``wecom_userid`` 都使用企业微信 UserID；
+- 只授予 ``base.group_user``，不加入 ``base.group_system``、
+  ``hr.group_hr_manager`` 等管理组，也不创建 portal 用户；
+- 使用 ``secrets`` 生成随机不可用密码，随后写 ``employee.user_id``；
+- 同公司已有绑定该 UserID 的用户或登录名冲突时跳过，不覆盖现有账号，也
+  不中断整次同步。
+
+已有用户可在用户表单「访问权限」页点击「绑定企业微信」打开向导，填写
+企业微信 UserID 后绑定。绑定只允许系统管理员执行，校验用户属于所选公司、
+同一公司内该 UserID 未绑定其他用户、目标用户没有其他非空 UserID；员工
+绑定由人员同步或用户开通负责，不要求手工绑定时同时绑定员工。
+
+静默登录（SSO）
+===============
+
+企业微信内打开 Odoo 的入口为::
+
+    http://<odoo-host>/wecom/login?next=/odoo&company_id=<公司 ID>
+
+- ``wecom_sso_enabled`` 默认关闭，按公司开启；``wecom_sso_auto_create_users``
+  默认关闭，开启后只对“已同步、``wecom_status=1``、无 ``user_id``”的员工
+  建普通内部用户，绝不授予管理员或人事管理组；
+- ``next`` 只接受站内绝对路径并保存在服务端会话，非法值回退 ``/odoo``；
+- ``company_id`` 可选；不传时只有恰好一家公司启用 SSO 才自动选择，0 家
+  或多于一家都返回 403；
+- 入口校验 CorpID、AgentID 与应用 Secret 后生成一次性 ``state`` 并跳转
+  企业微信网页授权；回调只信任服务端 ``auth/getuserinfo`` 返回的 UserID，
+  不接受查询参数中的身份；
+- 登录要求 ``res.users.wecom_userid`` 已绑定、用户启用且为内部用户、同公司
+  存在启用且 ``wecom_status=1`` 的员工；未开通、停用、退出或跨公司都返回
+  403 和固定中文提示，不建立会话；
+- ``state`` 10 分钟过期且一次性，失败、过期、重放、跨公司都只记录不含
+  code/token 的安全日志；
+- MFA 未完成时不会直接进入 ``next``，而是跳转 Odoo 二次验证页面；免密
+  登录不绕过 MFA、登录冷却或用户启用状态。
+
+企业微信后台配置
+----------------
+
+1. 在「我的企业」记录 CorpID，填入 ``wecom_corp_id``；
+2. 在「应用管理 → 自建」创建应用，记录 AgentID 填入 ``wecom_agent_id``；
+   应用 Secret 填入 ``wecom_app_secret``，用于读取应用可见范围内的部门
+   与成员详情，以及静默登录时用 code 换取成员身份；
+3. 在「管理工具 → 通讯录同步」获取 Secret，填入
+   ``wecom_contacts_secret``，只用于读取全量部门 ID 与成员 UserID 清单；
+4. 在应用的「可见范围」中选中需要同步的部门与成员；未选中可见范围的部门
+   或成员会导致人员同步因缺少详情而整体失败，「测试连接」会提前提示可见
+   范围不足；
+5. 在应用的「企业可信 IP」中填写 Odoo 服务器出口 IP，未配置时接口调用
+   失败；
+6. 在应用的「网页授权及 JS-SDK」中填写可信域名（与 Odoo 同域，例如
+   ``odoo.example.com``），完成域名所有权校验，并确保回调
+   ``/wecom/oauth/callback`` 在该域名下可访问；
+7. 反向代理部署时确认外部访问协议为 HTTPS 且 ``url_root`` 与可信域名
+   一致，否则授权 ``redirect_uri`` 校验失败。
+
+同步日志与定时任务
+==================
+
+「企业微信」菜单（仅系统管理员可见）提供「同步部门」「同步人员」和
+「同步日志」入口；同步动作也保留在「设置 → 通用设置 → 企业微信」页。
+
+``wecom.sync.log`` 记录定时同步的公司、开始/结束时间、结果、新增/更新/
+归档/开通/跳过数量和错误摘要；列表与搜索视图不展示 Secret 或 access
+token。``data/ir_cron.xml`` 的每日人员同步 cron
+（``wecom_connector.ir_cron_wecom_sync_employees``）默认停用，可在
+「设置 → 技术 → 自动化 → 定时操作」中启用；启用后每家公司独立保存点
+执行，单公司失败只回滚该公司并继续后续公司，失败日志在业务回滚后单独
+写入。错误摘要由 ``res.company._wecom_error_summary(error)`` 统一生成，
+截断到 500 字符并剔除 Secret、access token 与 corpsecret，cron 和手动
+同步向导共用同一规则。
+
 校验规则
 ========
 
@@ -122,5 +242,20 @@ AgentID 和应用 Secret；``_check_wecom_config(role='app')`` 只要求应用�
 ====
 
 应用 Secret 与通讯录同步 Secret 的字段权限限定为 ``base.group_system``，
-普通内部用户不可见、不可写；设置页的企业微信配置同样只对系统管理员显示。
-Secret 以明文保存在 ``res.company``，本模块不提供数据库加密。
+普通内部用户不可见、不可写；设置页的企业微信配置同样只对系统管理员显示，
+同步日志与菜单也只对系统管理员开放。Secret 以明文保存在 ``res.company``，
+本模块不提供数据库加密。
+
+部署限制
+========
+
+- 仅支持 ``snsapi_base`` 静默登录，不弹出授权页，也不获取头像或昵称；
+- MFA 仍按 Odoo 策略生效：静默登录只替代密码，不绕过二次验证、登录冷却
+  或用户启用状态；
+- 新部署可能同步不到手机、邮箱或性别：只有企业微信接口返回对应键时才
+  写入，键缺失时保留 Odoo 原值，接口返回空值才清空；
+- v1 只做单向同步：不向企业微信写数据、不发消息、不处理企业微信事件回调
+  （消息与通讯录变更通知）；
+- 多库部署必须配置 ``dbfilter`` 或使用单库；``auth='none'`` 的模块路由
+  不在选库流程内，浏览器未选择数据库时登录入口可能返回 404；
+- 本模块依赖 ``hr`` 与 ``web``，不新增 Python 依赖，也不修改 ``odoo.conf``。

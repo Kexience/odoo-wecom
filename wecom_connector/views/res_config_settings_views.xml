@@ -43,6 +43,12 @@
                         </setting>
                     </block>
                     <block title="同步与登录" name="wecom_behavior">
+                        <setting id="wecom_sync_employee_setting" string="同步人员"
+                                 help="从企业微信同步成员姓名、部门、职位与状态；清单中缺失或已退出的成员归档而不删除。">
+                            <button name="%(wecom_sync_employee_wizard_action)d"
+                                    type="action" string="同步人员" class="btn-link"
+                                    groups="base.group_system"/>
+                        </setting>
                         <setting id="wecom_sync_root_department_id_setting" string="同步根部门 ID"
                                  help="同步只处理该企业微信部门及其下级；默认 1 为企业微信根部门。">
                             <field name="wecom_sync_root_department_id"/>
@@ -62,6 +68,22 @@
                         <setting id="wecom_job_number_attr_setting" string="工号属性名"
                                  help="企业微信成员扩展属性中保存工号的属性名。">
                             <field name="wecom_job_number_attr"/>
+                        </setting>
+                    </block>
+                    <block title="使用限制" name="wecom_limitations">
+                        <setting id="wecom_limitations_setting" string="使用限制">
+                            <div class="text-muted">
+                                仅支持 snsapi_base 静默登录；MFA 仍按 Odoo 策略生效，
+                                免密登录不等于绕过二次验证。
+                            </div>
+                            <div class="text-muted">
+                                新部署可能同步不到手机、邮箱或性别；v1 不双向同步、
+                                不发送消息、不处理企业微信回调。
+                            </div>
+                            <div class="text-muted">
+                                多库部署需要配置 dbfilter 或使用单库，否则登录入口
+                                可能返回 404。
+                            </div>
                         </setting>
                     </block>
                 </app>

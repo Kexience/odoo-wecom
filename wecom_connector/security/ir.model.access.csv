@@ -1,2 +1,5 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_wecom_sync_department_wizard_system,access.wecom.sync.department.wizard.system,model_wecom_sync_department_wizard,base.group_system,1,1,1,1
+access_wecom_sync_employee_wizard_system,access.wecom.sync.employee.wizard.system,model_wecom_sync_employee_wizard,base.group_system,1,1,1,1
+access_wecom_bind_user_wizard_system,access.wecom.bind.user.wizard.system,model_wecom_bind_user_wizard,base.group_system,1,1,1,1
+access_wecom_sync_log_system,access.wecom.sync.log.system,model_wecom_sync_log,base.group_system,1,0,0,0

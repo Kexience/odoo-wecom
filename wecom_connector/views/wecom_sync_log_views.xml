@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="wecom_sync_log_view_list" model="ir.ui.view">
+        <field name="name">wecom.sync.log.list</field>
+        <field name="model">wecom.sync.log</field>
+        <field name="arch" type="xml">
+            <list string="企业微信同步日志" create="false" edit="false">
+                <field name="company_id"/>
+                <field name="started_at"/>
+                <field name="finished_at"/>
+                <field name="result" widget="badge"/>
+                <field name="created_count"/>
+                <field name="updated_count"/>
+                <field name="archived_count"/>
+                <field name="provisioned_count"/>
+                <field name="skipped_count"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="wecom_sync_log_view_search" model="ir.ui.view">
+        <field name="name">wecom.sync.log.search</field>
+        <field name="model">wecom.sync.log</field>
+        <field name="arch" type="xml">
+            <search string="企业微信同步日志">
+                <field name="company_id"/>
+                <filter name="success" string="成功"
+                        domain="[('result', '=', 'success')]"/>
+                <filter name="failed" string="失败"
+                        domain="[('result', '=', 'failed')]"/>
+                <group name="groupby">
+                    <filter name="group_company" string="公司"
+                            context="{'group_by': 'company_id'}"/>
+                    <filter name="group_result" string="结果"
+                            context="{'group_by': 'result'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="wecom_sync_log_action" model="ir.actions.act_window">
+        <field name="name">企业微信同步日志</field>
+        <field name="res_model">wecom.sync.log</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <menuitem id="wecom_menu_root" name="企业微信" sequence="95"
+              groups="base.group_system"/>
+    <menuitem id="wecom_menu_sync_department" name="同步部门"
+              parent="wecom_menu_root" sequence="10"
+              action="wecom_sync_department_wizard_action"
+              groups="base.group_system"/>
+    <menuitem id="wecom_menu_sync_employee" name="同步人员"
+              parent="wecom_menu_root" sequence="20"
+              action="wecom_sync_employee_wizard_action"
+              groups="base.group_system"/>
+    <menuitem id="wecom_menu_sync_log" name="同步日志"
+              parent="wecom_menu_root" sequence="30"
+              action="wecom_sync_log_action"
+              groups="base.group_system"/>
+</odoo>
