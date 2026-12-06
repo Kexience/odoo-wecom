@@ -17,6 +17,7 @@
         'views/res_users_views.xml',
         'views/res_config_settings_views.xml',
         'views/wecom_login_error_templates.xml',
+        'views/wecom_login_views.xml',
         'views/wecom_sync_log_views.xml',
         'data/ir_cron.xml',
     ],

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- 登录页企业微信入口：企业微信客户端内静默登录，浏览器打开扫码登录。 -->
+    <template id="view_web_login_wecom_entry" name="WeCom login entry"
+              inherit_id="web.login">
+        <xpath expr="//div[hasclass('oe_login_buttons')]" position="inside">
+            <t t-set="wecom_login_entry" t-value="request.env['res.company'].sudo()._wecom_login_entry(request.params.get('redirect'))"/>
+            <a t-if="wecom_login_entry" t-att-href="wecom_login_entry['url']" class="btn btn-secondary w-100 mt-2">
+                企业微信扫码登录
+            </a>
+        </xpath>
+    </template>
+</odoo>

@@ -175,15 +175,28 @@ CorpID 与对应 Secret 的 SHA-256 指纹，凭证明细变更后旧 token 自�
 
     http://<odoo-host>/wecom/login?next=/odoo&company_id=<公司 ID>
 
+同一个入口按 User-Agent 自动分流，不需要两套地址：
+
+- 企业微信客户端内打开（UA 含 ``wxwork``）跳转 ``snsapi_base`` 静默授权，
+  不出现授权确认页，直接进入 Odoo；
+- 普通浏览器打开（Chrome、Edge、微信内置浏览器等）跳转企业微信扫码登录
+  页 ``login.work.weixin.qq.com/wwlogin/sso/login``，手机企业微信扫码后
+  回调到同一个 ``/wecom/oauth/callback``；
+- 扫码登录与静默授权共用 ``state``、回调、身份映射、MFA 与错误页；扫码
+  登录同样要求可信域名已包含当前站点域名；
+- 启用 SSO 且 CorpID、AgentID、应用 Secret 齐全时，Odoo 登录页
+  ``/web/login`` 会多出「企业微信扫码登录」按钮，并把站内 ``redirect``
+  带进入口。
+
 - ``wecom_sso_enabled`` 默认关闭，按公司开启；``wecom_sso_auto_create_users``
   默认关闭，开启后只对“已同步、``wecom_status=1``、无 ``user_id``”的员工
   建普通内部用户，绝不授予管理员或人事管理组；
 - ``next`` 只接受站内绝对路径并保存在服务端会话，非法值回退 ``/odoo``；
 - ``company_id`` 可选；不传时只有恰好一家公司启用 SSO 才自动选择，0 家
   或多于一家都返回 403；
-- 入口校验 CorpID、AgentID 与应用 Secret 后生成一次性 ``state`` 并跳转
-  企业微信网页授权；回调只信任服务端 ``auth/getuserinfo`` 返回的 UserID，
-  不接受查询参数中的身份；
+- 入口校验 CorpID、AgentID 与应用 Secret 后生成一次性 ``state``，企业微信
+  客户端内跳转网页授权、浏览器跳转扫码登录；回调只信任服务端
+  ``auth/getuserinfo`` 返回的 UserID，不接受查询参数中的身份；
 - 登录要求 ``res.users.wecom_userid`` 已绑定、用户启用且为内部用户、同公司
   存在启用且 ``wecom_status=1`` 的员工；未开通、停用、退出或跨公司都返回
   403 和固定中文提示，不建立会话；
@@ -285,7 +298,8 @@ AgentID 和应用 Secret；``_check_wecom_config(role='app')`` 只要求应用�
 部署限制
 ========
 
-- 仅支持 ``snsapi_base`` 静默登录，不弹出授权页，也不获取头像或昵称；
+- 客户端内仅用 ``snsapi_base`` 静默登录，不弹出授权页，也不获取头像或
+  昵称；浏览器用扫码登录，扫码后同样只拿身份，不获取资料；
 - MFA 仍按 Odoo 策略生效：静默登录只替代密码，不绕过二次验证、登录冷却
   或用户启用状态；
 - 新部署可能同步不到手机、邮箱或性别：只有企业微信接口返回对应键时才

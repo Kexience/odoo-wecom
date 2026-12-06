@@ -3,6 +3,7 @@
 
 import logging
 import re
+from urllib.parse import urlencode
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError
@@ -121,6 +122,37 @@ class ResCompany(models.Model):
         if missing:
             raise UserError(self.env._(
                 '企业微信配置不完整，缺少：%s', '、'.join(missing)))
+
+    @api.model
+    def _wecom_login_entry(self, next_path=None):
+        """返回登录页可用的企业微信入口信息.
+
+        ``web.login`` 模板调用本方法决定是否显示「企业微信扫码登录」按钮。
+        只有存在启用静默登录、且 CorpID、AgentID、应用 Secret 齐全的公司时
+        才返回入口；``next`` 只接受站内绝对路径，其余值交给控制器回退默认页。
+
+        :param str next_path: 登录成功后的站内路径，可为空。
+        :return: 含 ``url`` 与 ``company_id`` 的字典；未启用时返回 False。
+        """
+        for company in self.sudo().search(
+                [('wecom_sso_enabled', '=', True)], order='id'):
+            if not (company.wecom_corp_id or '').strip():
+                continue
+            if not company.wecom_agent_id:
+                continue
+            if not (company.wecom_app_secret or '').strip():
+                continue
+            params = {'company_id': company.id}
+            next_path = (next_path or '').strip()
+            if (next_path.startswith('/')
+                    and not next_path.startswith('//')
+                    and '\\' not in next_path):
+                params['next'] = next_path
+            return {
+                'company_id': company.id,
+                'url': f'/wecom/login?{urlencode(params)}',
+            }
+        return False
 
     @api.model
     def _cron_wecom_sync_employees(self):

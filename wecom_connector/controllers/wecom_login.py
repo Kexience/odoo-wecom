@@ -30,6 +30,8 @@ from ..services import wecom_user_provisioning
 _logger = logging.getLogger(__name__)
 
 AUTHORIZE_URL = 'https://open.weixin.qq.com/connect/oauth2/authorize'
+QR_LOGIN_URL = 'https://login.work.weixin.qq.com/wwlogin/sso/login'
+QR_LOGIN_TYPE = 'CorpApp'
 CALLBACK_PATH = '/wecom/oauth/callback'
 STATE_SESSION_KEY = 'wecom_oauth_states'
 STATE_TTL = 600
@@ -140,6 +142,9 @@ def _absolute_callback_url():
 def _authorize_url(company, state):
     """构造企业微信网页授权地址.
 
+    仅在企业微信客户端内可用：``snsapi_base`` 静默授权必须由企微内核
+    发起，外部浏览器打开会提示“请在微信客户端中打开链接”。
+
     :param company: 已启用 SSO 的 ``res.company`` 记录。
     :param str state: 一次性随机 state。
     :return: 含 ``agentid`` 与 ``#wechat_redirect`` 的授权 URL。
@@ -153,6 +158,39 @@ def _authorize_url(company, state):
         'agentid': company.wecom_agent_id,
     })
     return f'{AUTHORIZE_URL}?{query}#wechat_redirect'
+
+
+def _is_wecom_client():
+    """判断当前请求是否来自企业微信客户端.
+
+    企业微信 PC 端与手机端打开网页时 User-Agent 都包含 ``wxwork``；
+    普通浏览器（Chrome、Safari、微信内置浏览器）不含该标记。
+
+    :return: 请求头 User-Agent 包含 ``wxwork`` 时为 True。
+    """
+    user_agent = request.httprequest.headers.get('User-Agent', '')
+    return 'wxwork' in user_agent.lower()
+
+
+def _qr_login_url(company, state):
+    """构造企业微信扫码登录地址.
+
+    浏览器打开 ``/wecom/login`` 时用它：页面在企业微信侧渲染二维码，
+    成员用手机企业微信扫码后回调到同一个 ``/wecom/oauth/callback``。
+    扫码登录同样要求可信域名包含当前站点域名。
+
+    :param company: 已启用 SSO 的 ``res.company`` 记录。
+    :param str state: 一次性随机 state。
+    :return: ``login.work.weixin.qq.com`` 上的扫码登录 URL。
+    """
+    query = urlencode({
+        'login_type': QR_LOGIN_TYPE,
+        'appid': (company.wecom_corp_id or '').strip(),
+        'agentid': company.wecom_agent_id,
+        'redirect_uri': _absolute_callback_url(),
+        'state': state,
+    })
+    return f'{QR_LOGIN_URL}?{query}'
 
 
 def _store_state(session, state, company_id, next_path):
@@ -311,11 +349,14 @@ class WecomLoginController(http.Controller):
     @http.route('/wecom/login', type='http', auth='none', methods=['GET'],
                 readonly=False, save_session=True)
     def wecom_login(self, next=None, company_id=None, **_kwargs):  # pylint: disable=redefined-builtin
-        """跳转企业微信授权页，或在已登录时直接回到 ``next``.
+        """跳转到企业微信授权页，或在已登录时直接回到 ``next``.
+
+        按 User-Agent 分流：企业微信客户端内用 ``snsapi_base`` 静默授权，
+        普通浏览器转到企业微信扫码登录页；两条路径的 state 与回调完全一致。
 
         :param next: 登录成功后的站内路径；非法值回退 ``/odoo``。
         :param company_id: 可选目标公司 ID。
-        :return: 授权页重定向或错误页。
+        :return: 授权页/扫码页重定向或错误页。
         """
         if request.session.uid:
             return request.redirect(_safe_next(next), 303, local=True)
@@ -334,8 +375,10 @@ class WecomLoginController(http.Controller):
             return _render_error(CONFIG_ERROR_MESSAGE)
         state = secrets.token_hex(16)
         _store_state(request.session, state, company.id, _safe_next(next))
-        return request.redirect(
-            _authorize_url(company, state), 303, local=False)
+        if _is_wecom_client():
+            return request.redirect(
+                _authorize_url(company, state), 303, local=False)
+        return request.redirect(_qr_login_url(company, state), 303, local=False)
 
     @http.route(CALLBACK_PATH, type='http', auth='none', methods=['GET'],
                 readonly=False, save_session=True)

@@ -20,6 +20,11 @@ from ..services import wecom_api
 from ..services import wecom_user_provisioning
 
 AUTHORIZE_PREFIX = 'https://open.weixin.qq.com/connect/oauth2/authorize?'
+QR_LOGIN_PREFIX = 'https://login.work.weixin.qq.com/wwlogin/sso/login?'
+WECOM_CLIENT_UA = ('Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 '
+                   '(KHTML, like Gecko) wxwork/4.1.20 MicroMessenger/7.0.1')
+BROWSER_UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
 
 
 @tagged('post_install', '-at_install')
@@ -118,15 +123,22 @@ class WecomSsoTestBase(HttpCase):
             'session_id', session.sid, domain=HOST, path='/')
         return session
 
-    def _login(self, next_path='/odoo', company_id=None):
-        """请求 ``/wecom/login``，不自动跟随重定向."""
+    def _login(self, next_path='/odoo', company_id=None, user_agent=WECOM_CLIENT_UA):
+        """请求 ``/wecom/login``，不自动跟随重定向.
+
+        :param next_path: ``next`` 参数；None 表示不传。
+        :param company_id: 可选公司 ID。
+        :param user_agent: 请求头 User-Agent，默认模拟企业微信客户端。
+        :return: 响应对象。
+        """
         params = {}
         if next_path is not None:
             params['next'] = next_path
         if company_id is not None:
             params['company_id'] = company_id
         return self.url_open(
-            '/wecom/login', params=params, allow_redirects=False)
+            '/wecom/login', params=params, allow_redirects=False,
+            headers={'User-Agent': user_agent})
 
     def _callback(self, state, code='sso-code'):
         """请求 ``/wecom/oauth/callback``，不自动跟随重定向."""
@@ -152,9 +164,12 @@ class WecomSsoTestBase(HttpCase):
             sid = response.cookies['session_id']
         return http.root.session_store.get(sid)
 
-    def _login_with_state(self, next_path='/odoo', company_id=None):
+    def _login_with_state(
+            self, next_path='/odoo', company_id=None,
+            user_agent=WECOM_CLIENT_UA):
         """完成 ``/wecom/login`` 并返回 state 与响应."""
-        response = self._login(next_path=next_path, company_id=company_id)
+        response = self._login(
+            next_path=next_path, company_id=company_id, user_agent=user_agent)
         return self._authorize_state(response), response
 
 
@@ -210,6 +225,91 @@ class TestWecomSsoRouting(WecomSsoTestBase):
         self.assertEqual(record['next'], '/web')
         self.assertTrue(record['created_at'])
         self.assertEqual(session.sid, stored.sid)
+
+
+class TestWecomQrLogin(WecomSsoTestBase):
+    """浏览器打开登录入口时走企业微信扫码登录."""
+
+    def test_browser_gets_qr_login_url(self):
+        """普通浏览器打开时重定向到扫码登录页."""
+        self._enable_sso()
+        self._start_session()
+        response = self._login(next_path='/web', user_agent=BROWSER_UA)
+
+        self.assertEqual(response.status_code, 303)
+        location, query = self._authorize_query(response)
+        self.assertTrue(location.startswith(QR_LOGIN_PREFIX))
+        self.assertEqual(query['login_type'], ['CorpApp'])
+        self.assertEqual(query['appid'], [self.company.wecom_corp_id])
+        self.assertEqual(query['agentid'], [str(self.company.wecom_agent_id)])
+        self.assertEqual(
+            query['redirect_uri'],
+            [self.base_url() + '/wecom/oauth/callback'])
+        self.assertRegex(query['state'][0], re.compile(r'^[0-9a-f]{32}$'))
+        self.assertNotIn('scope', query)
+
+    def test_wecom_client_still_uses_silent_authorization(self):
+        """企业微信客户端内保持 snsapi_base 静默授权."""
+        self._enable_sso()
+        self._start_session()
+        response = self._login(
+            next_path='/web', user_agent=WECOM_CLIENT_UA)
+
+        location, query = self._authorize_query(response)
+        self.assertTrue(location.startswith(AUTHORIZE_PREFIX))
+        self.assertEqual(query['scope'], ['snsapi_base'])
+
+    def test_qr_login_callback_logs_in_bound_user(self):
+        """扫码登录的 code 走同一个回调，能建立会话."""
+        self._enable_sso()
+        user, _employee = self._create_bound_user(userid='qr-login-user')
+        self._start_session()
+        state, response = self._login_with_state(
+            next_path='/web', user_agent=BROWSER_UA)
+        self.assertTrue(
+            (response.headers.get('Location') or '').startswith(QR_LOGIN_PREFIX))
+
+        with mock.patch.object(
+                wecom_api, 'auth_getuserinfo',
+                return_value={'userid': user.wecom_userid}):
+            callback = self._callback(state=state)
+
+        self.assertEqual(callback.status_code, 303)
+        self.assertEqual(
+            urlsplit(callback.headers['Location']).path, '/web')
+        self.assertEqual(self._server_session(callback).uid, user.id)
+
+
+class TestWecomLoginEntry(WecomSsoTestBase):
+    """Odoo 登录页上的企业微信扫码入口."""
+
+    def test_login_page_shows_entry_when_enabled(self):
+        """启用静默登录且配置齐全时登录页出现扫码入口."""
+        self._enable_sso()
+        page = self.url_open('/web/login')
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('企业微信扫码登录', page.text)
+        self.assertIn(
+            f'/wecom/login?company_id={self.company.id}', page.text)
+
+    def test_login_page_hides_entry_when_disabled(self):
+        """未启用静默登录时登录页不出现扫码入口."""
+        self._enable_sso()
+        self.company.wecom_sso_enabled = False
+        page = self.url_open('/web/login')
+
+        self.assertNotIn('企业微信扫码登录', page.text)
+
+    def test_entry_keeps_only_internal_redirect(self):
+        """登录页把站内 redirect 带进入口，站外地址不带."""
+        self._enable_sso()
+        internal = self.url_open('/web/login?redirect=/web/apps')
+        self.assertIn('next=%2Fweb%2Fapps', internal.text)
+
+        external = self.url_open(
+            '/web/login?redirect=https%3A%2F%2Fevil.example')
+        self.assertNotIn('next=', external.text)
 
 
 class TestWecomSsoLogin(WecomSsoTestBase):
