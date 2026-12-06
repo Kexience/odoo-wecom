@@ -33,29 +33,10 @@ def sync_departments(company):
     """
     company.ensure_one()
     root_id = company.wecom_sync_root_department_id or ROOT_DEPARTMENT_ID
-    department_ids = _collect_department_ids(company, root_id)
+    department_ids = wecom_api.scope_department_ids(company, root_id)
     details = _index_details(wecom_api.department_list(company))
     target_ids = _validate_coverage(company, department_ids, details)
     return _write_departments(company, target_ids, details)
-
-
-def _collect_department_ids(company, root_id):
-    """读取同步根部门子树的部门 ID 清单.
-
-    企业微信 ``department/simplelist`` 的 ``id`` 参数本身递归返回整棵子树，
-    因此只调用一次，不逐节点递归。通讯录接口不保证把根部门自身放进返回
-    清单，这里无条件补上根部门：它的详情由应用 ``department/list`` 提供，
-    用于绑定子部门与读取排序。根部门 1 会在覆盖校验时被排除，不写入 Odoo。
-
-    :param company: ``res.company`` 记录。
-    :param root_id: 企业微信同步根部门 ID。
-    :return: 部门 ID 整数集合，包含同步根部门自身。
-    :raises UserError: 配置不完整或企业微信接口返回错误。
-    """
-    department_ids = set(wecom_api.department_simplelist(company, root_id))
-    department_ids.add(root_id)
-    department_ids.discard(0)
-    return department_ids
 
 
 def _index_details(departments):

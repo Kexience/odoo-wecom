@@ -719,8 +719,8 @@ class TestWecomConnectionTest(WecomApiTestBase):
         self.assertEqual(
             result['first_error'].get('endpoint'), '/cgi-bin/user/list')
 
-    def test_connection_keeps_app_counts_without_contacts_secret(self):
-        """缺通讯录 Secret 时应用侧计数仍返回，通讯录侧记录配置错误."""
+    def test_connection_app_mode_mirrors_app_counts(self):
+        """缺通讯录 Secret 时按应用模式处理，不再报配置错误."""
         self.company.write({'wecom_contacts_secret': False})
         with mock.patch.object(
                 wecom_api.requests, 'get',
@@ -728,12 +728,15 @@ class TestWecomConnectionTest(WecomApiTestBase):
             with mock.patch.object(
                     wecom_api.requests, 'post') as post:
                 result = wecom_api.test_connection(self.company)
+        self.assertEqual(result['contacts_mode'], 'app')
         self.assertEqual(result['app_department_count'], 4)
         self.assertEqual(result['app_user_count'], 4)
-        self.assertEqual(result['contacts_department_count'], 0)
-        self.assertEqual(result['contacts_user_count'], 0)
-        self.assertEqual(result['first_error'].get('endpoint'), 'config')
-        self.assertIn('通讯录同步 Secret', result['first_error'].get('errmsg'))
+        self.assertEqual(
+            result['contacts_department_count'],
+            result['app_department_count'])
+        self.assertEqual(
+            result['contacts_user_count'], result['app_user_count'])
+        self.assertFalse(result['first_error'])
         self.assertGreater(get.call_count, 0)
         post.assert_not_called()
 
@@ -809,3 +812,200 @@ class TestWecomConnectionTest(WecomApiTestBase):
         self.assertEqual(first_error.get('endpoint'),
                          '/cgi-bin/department/list')
         self.assertEqual(first_error.get('errcode'), 60011)
+
+
+@tagged('post_install', '-at_install')
+class TestWecomApiProxy(WecomApiTestBase):
+    """覆盖固定出口代理透传与 60020 可信 IP 错误提示."""
+
+    PROXY_URL = 'http://wecom:test-proxy-password@127.0.0.1:3128'
+
+    def test_no_proxy_configured_passes_none(self):
+        """未配置代理时显式传 proxies=None，行为与环境变量一致."""
+        self.company.write({
+            'wecom_http_proxy_enabled': False,
+            'wecom_http_proxy': False,
+        })
+        responses = [
+            _token_response(APP_TOKEN),
+            _json_response({'errcode': 0, 'department': []}),
+        ]
+        with mock.patch.object(
+                wecom_api.requests, 'get', side_effect=responses) as get:
+            wecom_api.department_list(self.company)
+        for call in get.call_args_list:
+            self.assertIsNone(call.kwargs['proxies'])
+
+    def test_proxy_is_used_by_token_and_business_calls(self):
+        """开关打开时 gettoken 与业务接口都带同一个 proxies."""
+        self.company.write({
+            'wecom_http_proxy_enabled': True,
+            'wecom_http_proxy': self.PROXY_URL,
+        })
+        responses = [
+            _token_response(APP_TOKEN),
+            _json_response({'errcode': 0, 'department': []}),
+        ]
+        with mock.patch.object(
+                wecom_api.requests, 'get', side_effect=responses) as get:
+            wecom_api.department_list(self.company)
+        self.assertEqual(get.call_count, 2)
+        for call in get.call_args_list:
+            self.assertEqual(call.kwargs['proxies'], {
+                'http': self.PROXY_URL,
+                'https': self.PROXY_URL,
+            })
+
+    def test_proxy_disabled_ignores_configured_url(self):
+        """开关关闭时保留代理地址但不走代理，便于临时切回直连."""
+        self.company.write({
+            'wecom_http_proxy_enabled': False,
+            'wecom_http_proxy': self.PROXY_URL,
+        })
+        responses = [
+            _token_response(APP_TOKEN),
+            _json_response({'errcode': 0, 'department': []}),
+        ]
+        with mock.patch.object(
+                wecom_api.requests, 'get', side_effect=responses) as get:
+            wecom_api.department_list(self.company)
+        for call in get.call_args_list:
+            self.assertIsNone(call.kwargs['proxies'])
+
+    def test_ip_not_allowed_error_mentions_trusted_ip(self):
+        """60020 错误追加可信 IP 与代理配置提示，方便运维定位."""
+        responses = [
+            _token_response(APP_TOKEN),
+            _json_response({
+                'errcode': 60020,
+                'errmsg': 'not allow to access from your ip',
+            }),
+        ]
+        with mock.patch.object(
+                wecom_api.requests, 'get', side_effect=responses):
+            with self.assertRaises(wecom_api.WecomApiError) as caught:
+                wecom_api.user_list(self.company, 1)
+        error = caught.exception
+        self.assertEqual(error.errcode, 60020)
+        self.assertIn('可信 IP', str(error))
+        self.assertIn('HTTP 代理', str(error))
+
+    def test_sso_identity_survives_contacts_ip_block(self):
+        """通讯录接口 60020 时静默登录换取身份仍可用."""
+        responses = [
+            _token_response(APP_TOKEN),
+            _json_response({'errcode': 0, 'userid': 'zhangsan'}),
+            _json_response({
+                'errcode': 60020,
+                'errmsg': 'not allow to access from your ip',
+            }),
+        ]
+        with mock.patch.object(
+                wecom_api.requests, 'get', side_effect=responses):
+            info = wecom_api.auth_getuserinfo(self.company, 'code')
+            with self.assertRaises(wecom_api.WecomApiError):
+                wecom_api.user_list(self.company, 1)
+        self.assertEqual(info['userid'], 'zhangsan')
+
+
+@tagged('post_install', '-at_install')
+class TestWecomScopeModes(WecomApiTestBase):
+    """覆盖双 Secret 模式与应用模式的部门/成员范围读取."""
+
+    def _clear_contacts_secret(self):
+        """切换为应用模式：清空通讯录同步 Secret."""
+        self.company.write({'wecom_contacts_secret': False})
+
+    def test_contacts_mode_uses_simplelist(self):
+        """双 Secret 模式用 department/simplelist 取范围."""
+        with mock.patch.object(
+                wecom_api, 'department_simplelist',
+                return_value=[2, 3]) as simplelist:
+            scope = wecom_api.scope_department_ids(self.company, 24)
+        self.assertEqual(scope, {2, 3, 24})
+        simplelist.assert_called_once_with(self.company, 24)
+
+    def test_app_mode_expands_visible_subtree(self):
+        """应用模式用 department/list 按 parentid 展开根部门子树."""
+        self._clear_contacts_secret()
+        departments = [
+            {'id': 24, 'parentid': 1},
+            {'id': 28, 'parentid': 24},
+            {'id': 29, 'parentid': 28},
+            {'id': 30, 'parentid': 1},
+        ]
+        with mock.patch.object(
+                wecom_api, 'department_list', return_value=departments):
+            scope = wecom_api.scope_department_ids(self.company, 24)
+        self.assertEqual(scope, {24, 28, 29})
+
+    def test_app_mode_root_one_takes_visible_scope(self):
+        """应用模式根部门为 1 时以可见范围全部部门为范围."""
+        self._clear_contacts_secret()
+        departments = [
+            {'id': 24, 'parentid': 1},
+            {'id': 28, 'parentid': 24},
+        ]
+        with mock.patch.object(
+                wecom_api, 'department_list', return_value=departments):
+            scope = wecom_api.scope_department_ids(self.company, 1)
+        self.assertEqual(scope, {1, 24, 28})
+
+    def test_app_mode_root_outside_visibility_raises(self):
+        """应用模式根部门不在可见范围时报明确错误."""
+        self._clear_contacts_secret()
+        with mock.patch.object(
+                wecom_api, 'department_list',
+                return_value=[{'id': 28, 'parentid': 24}]):
+            with self.assertRaises(UserError) as caught:
+                wecom_api.scope_department_ids(self.company, 3)
+        self.assertIn('可见范围', str(caught.exception))
+
+    def test_app_mode_members_come_with_details(self):
+        """应用模式一次 user/list 同时给出部门关系与详情."""
+        self._clear_contacts_secret()
+
+        def fake_user_list(_company, department_id):
+            """按部门返回成员详情."""
+            if department_id == 28:
+                return [{'userid': 'u1', 'name': '张三', 'department': [28]}]
+            return [{'userid': 'u2', 'name': '李四', 'department': [29]}]
+
+        with mock.patch.object(
+                wecom_api, 'user_list', side_effect=fake_user_list) as call:
+            authoritative, details = wecom_api.scope_members(
+                self.company, {28, 29})
+        self.assertEqual(authoritative, {'u1': {28}, 'u2': {29}})
+        self.assertEqual(details['u1']['name'], '张三')
+        self.assertEqual(call.call_count, 2)
+
+    def test_contacts_mode_members_leave_details_empty(self):
+        """双 Secret 模式只给部门关系，详情由调用方另取."""
+        def fake_iter(_company):
+            """模拟 user/list_id 游标输出."""
+            yield {'userid': 'u1', 'department': 28}
+            yield {'userid': 'u2', 'department': 99}
+
+        with mock.patch.object(
+                wecom_api, 'iter_user_ids', side_effect=fake_iter):
+            authoritative, details = wecom_api.scope_members(
+                self.company, {28})
+        self.assertEqual(authoritative, {'u1': {28}})
+        self.assertIsNone(details)
+
+    def test_test_connection_app_mode_has_no_config_error(self):
+        """未配置通讯录 Secret 时联通测试不再报配置错误."""
+        self._clear_contacts_secret()
+        with mock.patch.object(
+                wecom_api, 'department_list',
+                return_value=[{'id': 28, 'parentid': 24}]), \
+                mock.patch.object(
+                    wecom_api, 'user_list',
+                    return_value=[{'userid': 'u1', 'name': '张三',
+                                   'department': [28]}]):
+            result = wecom_api.test_connection(self.company)
+        self.assertFalse(result['first_error'])
+        self.assertEqual(result['contacts_mode'], 'app')
+        self.assertEqual(result['app_department_count'], 1)
+        self.assertEqual(result['app_user_count'], 1)
+        self.assertEqual(result['contacts_department_count'], 1)

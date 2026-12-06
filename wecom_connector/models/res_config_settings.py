@@ -22,6 +22,12 @@ class ResConfigSettings(models.TransientModel):
     wecom_contacts_secret = fields.Char(
         related='company_id.wecom_contacts_secret', readonly=False,
         groups='base.group_system')
+    wecom_http_proxy_enabled = fields.Boolean(
+        related='company_id.wecom_http_proxy_enabled', readonly=False,
+        groups='base.group_system')
+    wecom_http_proxy = fields.Char(
+        related='company_id.wecom_http_proxy', readonly=False,
+        groups='base.group_system')
     wecom_sync_root_department_id = fields.Integer(
         related='company_id.wecom_sync_root_department_id', readonly=False)
     wecom_create_users = fields.Boolean(
@@ -57,15 +63,22 @@ class ResConfigSettings(models.TransientModel):
             ).strip()
         else:
             error_text = self.env._('无')
+        if result.get('contacts_mode') == 'app':
+            contacts_text = self.env._(
+                '未配置通讯录同步 Secret，当前为应用模式'
+                '（范围由应用可见范围决定，企业微信后台通讯录可编辑）')
+        else:
+            contacts_text = self.env._(
+                '部门 %(contacts_department_count)s 个，成员 '
+                '%(contacts_user_count)s 人',
+                contacts_department_count=result['contacts_department_count'],
+                contacts_user_count=result['contacts_user_count'])
         message = self.env._(
             '应用：部门 %(app_department_count)s 个，成员 '
-            '%(app_user_count)s 人；通讯录：部门 '
-            '%(contacts_department_count)s 个，成员 '
-            '%(contacts_user_count)s 人；首个错误：%(error)s',
+            '%(app_user_count)s 人；通讯录：%(contacts)s；首个错误：%(error)s',
             app_department_count=result['app_department_count'],
             app_user_count=result['app_user_count'],
-            contacts_department_count=result['contacts_department_count'],
-            contacts_user_count=result['contacts_user_count'],
+            contacts=contacts_text,
             error=error_text)
         return {
             'type': 'ir.actions.client',

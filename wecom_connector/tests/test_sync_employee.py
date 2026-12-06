@@ -104,6 +104,28 @@ class WecomEmployeeTestBase(TransactionCase):
                             details_by_department.get(department_id, []))):
             return wecom_employee_sync.sync_employees(company)
 
+    def _sync_app_mode(self, departments, details_by_department,
+                       company=None):
+        """清空通讯录 Secret 后按应用模式执行一次人员同步.
+
+        :param list departments: ``department/list`` 返回的部门字典列表。
+        :param dict details_by_department: ``{企业微信部门 ID: [成员详情]}``。
+        :param company: 目标公司；默认测试公司。
+        :return: ``sync_employees`` 的统计字典。
+        """
+        company = company or self.company
+        original_secret = company.wecom_contacts_secret
+        company.write({'wecom_contacts_secret': False})
+        self.addCleanup(
+            company.write, {'wecom_contacts_secret': original_secret})
+        with mock.patch.object(
+                wecom_api, 'department_list', return_value=list(departments)
+        ), mock.patch.object(
+                wecom_api, 'user_list',
+                side_effect=lambda _company, department_id: list(
+                    details_by_department.get(department_id, []))):
+            return wecom_employee_sync.sync_employees(company)
+
     def _employee(self, userid, company=None):
         """按企业微信 UserID 查找员工，包含归档记录."""
         company = company or self.company
@@ -853,3 +875,34 @@ class TestWecomSyncEmployeeWizard(WecomEmployeeTestBase):
         self.assertIn(
             'base.group_system',
             (setting_buttons[0].get('groups') or '').split(','))
+
+
+@tagged('post_install', '-at_install')
+class TestWecomEmployeeAppMode(WecomEmployeeTestBase):
+    """覆盖未配置通讯录同步 Secret 时的应用模式人员同步."""
+
+    def test_app_mode_creates_member_from_app_detail(self):
+        """应用模式用 department/list + user/list 建员工."""
+        departments = [
+            {'id': 1, 'parentid': 0, 'name': '根'},
+            {'id': 2, 'parentid': 1, 'name': '研发中心'},
+            {'id': 3, 'parentid': 2, 'name': '后端组'},
+        ]
+        details = {2: [self._detail('u-app', name='应用模式员工')]}
+        stats = self._sync_app_mode(departments, details)
+        self.assertEqual(stats['created'], 1)
+        employee = self._employee('u-app')
+        self.assertEqual(employee.name, '应用模式员工')
+        self.assertEqual(employee.department_id, self.department_2)
+
+    def test_app_mode_archives_member_missing_from_visible_scope(self):
+        """应用模式下成员不在可见范围清单里时归档."""
+        departments = [
+            {'id': 1, 'parentid': 0},
+            {'id': 2, 'parentid': 1},
+        ]
+        self._sync_app_mode(
+            departments, {2: [self._detail('u-leave', name='待归档')]})
+        stats = self._sync_app_mode(departments, {})
+        self.assertEqual(stats['archived'], 1)
+        self.assertFalse(self._employee('u-leave').active)

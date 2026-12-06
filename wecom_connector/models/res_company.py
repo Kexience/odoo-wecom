@@ -32,6 +32,18 @@ class ResCompany(models.Model):
         string='通讯录同步 Secret',
         groups='base.group_system',
         help='通讯录同步 Secret，仅用于读取全量部门 ID 和成员 UserID 清单。')
+    wecom_http_proxy_enabled = fields.Boolean(
+        string='启用固定出口代理',
+        default=False,
+        help='勾选后企业微信接口请求走下方 HTTP 代理；取消勾选时即使已填写'
+             '代理地址也直连，便于临时关闭代理而不丢配置。')
+    wecom_http_proxy = fields.Char(
+        string='企业微信 HTTP 代理',
+        groups='base.group_system',
+        help='企业微信通讯录接口只允许可信 IP 调用。办公网络出口 IP 会变化时，'
+             '在此填写固定出口的 HTTP 代理（包含账号密码的完整地址），'
+             '例如 http://用户名:密码@代理地址:端口；留空表示直连。'
+             '代理只作用于企业微信接口，不影响其他出网请求。')
     wecom_sync_root_department_id = fields.Integer(
         string='同步根部门 ID',
         default=1,
@@ -73,18 +85,16 @@ class ResCompany(models.Model):
         summary = re.sub(r'(corpsecret=)[^\s&]+', r'\1***', summary)
         return summary[:500]
 
-    def _check_wecom_config(self, require_sso=False, role=None):
+    def _check_wecom_config(self, role=None):
         """校验企业微信必填配置，不访问企业微信接口。
 
         同步与静默登录在发起外部请求前调用本方法，避免用空凭证访问
         企业微信。校验只检查当前公司的字段值。
 
-        :param bool require_sso: 为 True 时按静默登录场景校验，只要求
-            CorpID、AgentID 和应用 Secret；为 False 时额外要求通讯录同步
-            Secret。传入 ``role`` 时忽略本参数，由角色决定字段要求。
-        :param str role: 可选，``app`` 只校验应用接口所需的 CorpID、
-            AgentID、应用 Secret；``contacts`` 只校验通讯录接口所需的
-            CorpID、通讯录同步 Secret。为 None 时沿用全量校验。
+        :param str role: 可选，``app`` 或 ``None`` 只校验应用接口所需的
+            CorpID、AgentID、应用 Secret；``contacts`` 只校验通讯录接口所需的
+            CorpID、通讯录同步 Secret。通讯录同步 Secret 是可选的：留空时
+            同步走应用模式，只用应用可见范围。
         :return: 无返回值，校验通过时正常返回。
         :raises UserError: 存在缺失字段，错误消息列出全部缺失字段。
         :raises ValueError: ``role`` 不是支持的取值。
@@ -108,9 +118,6 @@ class ResCompany(models.Model):
                 missing.append(self.env._('AgentID'))
             if not (self.wecom_app_secret or '').strip():
                 missing.append(self.env._('应用 Secret'))
-            if not require_sso and not (
-                    self.wecom_contacts_secret or '').strip():
-                missing.append(self.env._('通讯录同步 Secret'))
         if missing:
             raise UserError(self.env._(
                 '企业微信配置不完整，缺少：%s', '、'.join(missing)))

@@ -25,6 +25,14 @@
                                  help="仅用于读取全量部门 ID 和成员 UserID 清单。">
                             <field name="wecom_contacts_secret" password="True"/>
                         </setting>
+                        <setting id="wecom_http_proxy_enabled_setting" string="启用固定出口代理"
+                                 help="勾选后企业微信接口请求走下方的 HTTP 代理；取消勾选时即使已填写代理地址也直连。">
+                            <field name="wecom_http_proxy_enabled"/>
+                        </setting>
+                        <setting id="wecom_http_proxy_setting" string="固定出口代理"
+                                 help="企业微信通讯录接口只允许可信 IP 调用。办公网络出口 IP 不固定时，填写固定出口的 HTTP 代理（包含账号密码的完整地址），例如 http://用户名:密码@代理地址:端口；留空表示直连。">
+                            <field name="wecom_http_proxy"/>
+                        </setting>
                     </block>
                     <block title="联通测试" name="wecom_connection_test">
                         <setting id="wecom_test_connection_setting" string="测试连接"

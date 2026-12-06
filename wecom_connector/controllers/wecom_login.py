@@ -326,7 +326,7 @@ class WecomLoginController(http.Controller):
                 _company_log_value(company_id), error)
             return _render_error(COMPANY_ERROR_MESSAGE)
         try:
-            company._check_wecom_config(require_sso=True)
+            company._check_wecom_config(role='app')
         except UserError as error:
             _logger.warning(
                 '企业微信静默登录配置不完整，公司 ID：%s，原因：%s',
@@ -360,7 +360,7 @@ class WecomLoginController(http.Controller):
                 record.get('company_id'))
             return _render_error(COMPANY_ERROR_MESSAGE)
         try:
-            company._check_wecom_config(require_sso=True)
+            company._check_wecom_config(role='app')
         except UserError as error:
             _logger.warning(
                 '企业微信静默登录配置不完整，公司 ID：%s，原因：%s',

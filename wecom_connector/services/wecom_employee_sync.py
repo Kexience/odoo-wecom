@@ -38,9 +38,10 @@ def sync_employees(company):
     """
     company.ensure_one()
     root_id = company.wecom_sync_root_department_id or ROOT_DEPARTMENT_ID
-    scope_ids = _collect_scope_department_ids(company, root_id)
-    authoritative = _collect_authoritative_users(company, scope_ids)
-    details = _collect_user_details(company, scope_ids)
+    scope_ids = wecom_api.scope_department_ids(company, root_id)
+    authoritative, details = wecom_api.scope_members(company, scope_ids)
+    if details is None:
+        details = _collect_user_details(company, scope_ids)
     _validate_user_details(company, authoritative, details)
     departments = _resolve_departments(company, scope_ids)
 
@@ -52,80 +53,14 @@ def sync_employees(company):
     return stats
 
 
-def _collect_scope_department_ids(company, root_id):
-    """读取同步根部门子树的部门 ID 清单.
-
-    企业微信 ``department/simplelist`` 的 ``id`` 参数本身返回整棵子树，
-    因此只调用一次；根部门自身无条件补入，0 视为无效部门丢弃。
-
-    :param company: ``res.company`` 记录。
-    :param root_id: 企业微信同步根部门 ID。
-    :return: 部门 ID 整数集合，包含同步根部门自身。
-    :raises UserError: 配置不完整或企业微信接口返回错误。
-    """
-    department_ids = {
-        int(item) for item in wecom_api.department_simplelist(
-            company, root_id)
-    }
-    department_ids.add(int(root_id))
-    department_ids.discard(0)
-    return department_ids
-
-
-def _department_items(value):
-    """把成员部门字段归一化为可迭代的部门值.
-
-    ``user/list_id`` 返回单个整数，``user/list`` 返回数组，调用方统一用
-    本函数遍历。
-
-    :param value: 企业微信接口返回的 ``department`` 值，可能是 ``None``、
-        整数、字符串或列表。
-    :return: 元组；``None`` 返回空元组，其他标量包成单元素元组。
-    """
-    if value is None:
-        return ()
-    if isinstance(value, (list, tuple, set)):
-        return tuple(value)
-    return (value,)
-
-
-def _collect_authoritative_users(company, scope_ids):
-    """按 UserID 去重读取同步范围内的权威成员清单.
-
-    ``user/list_id`` 的 ``dept_user[].department`` 是**单个整数**，同一
-    成员属于多个部门时会出现多条记录，这里合并部门关系；同时兼容数组
-    形状，避免接口变体导致遍历整数报错。只保留至少有一个部门落在同步
-    范围内的成员。
-
-    :param company: ``res.company`` 记录。
-    :param set scope_ids: 同步范围内的企业微信部门 ID。
-    :return: ``{userid: {部门 ID, ...}}``，仅包含范围内成员。
-    :raises UserError: 配置不完整或企业微信接口返回错误。
-    """
-    users = {}
-    for member in wecom_api.iter_user_ids(company):
-        userid = _text(member.get('userid'))
-        if not userid:
-            continue
-        departments = users.setdefault(userid, set())
-        for item in _department_items(member.get('department')):
-            department_id = _to_int(item)
-            if department_id is not None:
-                departments.add(department_id)
-    return {
-        userid: departments
-        for userid, departments in users.items()
-        if departments & scope_ids
-    }
-
-
 def _collect_user_details(company, scope_ids):
     """逐部门读取成员详情并按 UserID 去重.
 
-    ``user/list`` 没有 ``fetch_child``，必须遍历范围内每个部门；同一成员
-    出现在多个部门时只保留第一次读取的详情。根部门 1 不作为应用可见
-    范围内的普通部门，调用它会因无权限导致整次同步失败，因此跳过；配置
-    的同步根部门不是 1 时照常读取。
+    双 Secret 模式下 ``user/list_id`` 只给 UserID 与部门关系，详情需要逐部门
+    调用 ``user/list`` 补齐（``fetch_child`` 的行为不依赖，逐部门遍历在两种
+    模式下都成立）；同一成员出现在多个部门时只保留第一次读取的详情。根部门 1
+    不作为应用可见范围内的普通部门，调用它会因无权限导致整次同步失败，因此
+    跳过；配置的同步根部门不是 1 时照常读取。
 
     :param company: ``res.company`` 记录。
     :param set scope_ids: 同步范围内的企业微信部门 ID。

@@ -20,6 +20,7 @@ from odoo.exceptions import UserError
 BASE_URL = 'https://qyapi.weixin.qq.com'
 ROLE_APP = 'app'
 ROLE_CONTACTS = 'contacts'
+ROOT_DEPARTMENT_ID = 1
 TIMEOUT = 10
 TOKEN_REFRESH_MARGIN = 300
 TOKEN_DEFAULT_EXPIRES = 7200
@@ -27,6 +28,14 @@ TOKEN_INVALID_ERRCODES = (40014, 42001)
 TOKEN_CACHE_PREFIX = 'wecom_connector.access_token'
 TOKEN_EXPIRY_PREFIX = 'wecom_connector.access_token_expiry'
 TOKEN_FINGERPRINT_PREFIX = 'wecom_connector.access_token_fingerprint'
+ERRCODE_IP_NOT_ALLOWED = 60020
+ERRCODE_HINTS = {
+    ERRCODE_IP_NOT_ALLOWED: (
+        '当前出口 IP 不在企业微信可信 IP 列表。企业微信通讯录接口只允许'
+        '可信 IP 调用：请在「自建应用 → 企业可信 IP」和「管理工具 →'
+        '通讯录同步 → 企业可信 IP」中都加入同一出口 IP，或配置'
+        '固定出口代理（公司设置中的「企业微信 HTTP 代理」）。'),
+}
 
 
 class WecomApiError(UserError):
@@ -41,9 +50,13 @@ class WecomApiError(UserError):
         self.endpoint = endpoint
         self.errcode = errcode
         self.errmsg = errmsg
-        super().__init__(
+        message = (
             f'企业微信接口 {endpoint} 调用失败'
             f'（errcode: {errcode}）：{errmsg}')
+        hint = ERRCODE_HINTS.get(errcode)
+        if hint:
+            message = f'{message}。{hint}'
+        super().__init__(message)
 
 
 def _role_secret(company, role):
@@ -120,7 +133,27 @@ def _clear_token(company, role):
     params.set_param(fingerprint_key, False)
 
 
-def _http(method, endpoint, params=None, body=None):
+def _proxies(company):
+    """返回企业微信请求使用的 HTTP 代理配置.
+
+    企业微信通讯录接口要求可信 IP，办公网络出口 IP 会变化时，通过固定
+    出口代理把请求从可信 IP 发出。代理只作用于企业微信域名，不影响
+    Odoo 其他出网请求（例如对象存储上传）。开关关闭时保留已填写的
+    代理地址但不走代理，便于临时切回直连。
+
+    :param company: 企业微信公司配置记录。
+    :return: ``requests`` 的 proxies 字典；未启用代理或未填写地址时
+        返回 None，交给 ``requests`` 按环境变量处理。
+    """
+    if not company.wecom_http_proxy_enabled:
+        return None
+    proxy_url = (company.wecom_http_proxy or '').strip()
+    if not proxy_url:
+        return None
+    return {'http': proxy_url, 'https': proxy_url}
+
+
+def _http(company, method, endpoint, params=None, body=None):
     """发起一次企业微信 HTTP 请求，网络错误与 5xx 各重试一次.
 
     4xx 是调用方参数或权限错误，重试只会放大问题，因此解析响应 JSON 的
@@ -128,6 +161,7 @@ def _http(method, endpoint, params=None, body=None):
     异常信息只保留接口路径与状态码，不拼接请求 URL，避免 access token
     或 Secret 进入日志和界面。
 
+    :param company: 企业微信公司配置记录，用于读取 HTTP 代理配置。
     :param str method: ``GET`` 或 ``POST``。
     :param str endpoint: 接口路径，例如 ``/cgi-bin/gettoken``。
     :param dict params: 查询参数。
@@ -136,15 +170,17 @@ def _http(method, endpoint, params=None, body=None):
     :raises WecomApiError: 两次请求都失败、4xx 被拒绝或响应不是合法 JSON。
     """
     url = BASE_URL + endpoint
+    proxies = _proxies(company)
     last_error = '网络请求失败'
     for _attempt in range(2):
         try:
             if method == 'POST':
                 response = requests.post(
-                    url, params=params, json=body, timeout=TIMEOUT)
+                    url, params=params, json=body, timeout=TIMEOUT,
+                    proxies=proxies)
             else:
                 response = requests.get(
-                    url, params=params, timeout=TIMEOUT)
+                    url, params=params, timeout=TIMEOUT, proxies=proxies)
         except requests.RequestException:
             continue
         if response.status_code >= 500:
@@ -191,7 +227,7 @@ def _fetch_token(company, role):
     :raises WecomApiError: 企业微信返回错误或响应缺少 token。
     """
     endpoint = '/cgi-bin/gettoken'
-    data = _http('GET', endpoint, params={
+    data = _http(company, 'GET', endpoint, params={
         'corpid': (company.wecom_corp_id or '').strip(),
         'corpsecret': _role_secret(company, role),
     })
@@ -222,7 +258,7 @@ def gettoken(company, role):
     company.ensure_one()
     if role not in (ROLE_APP, ROLE_CONTACTS):
         raise ValueError(f'不支持的 token 角色: {role}')
-    company._check_wecom_config(require_sso=role == ROLE_APP, role=role)
+    company._check_wecom_config(role=role)
     token_key, expiry_key, fingerprint_key = _token_keys(company, role)
     params = company.env['ir.config_parameter'].sudo()
     token = params.get_param(token_key)
@@ -257,12 +293,12 @@ def _request(company, role, method, endpoint, *,  # pylint: disable=too-many-arg
     """
     query = dict(params or {})
     query['access_token'] = gettoken(company, role)
-    data = _http(method, endpoint, params=query, body=body)
+    data = _http(company, method, endpoint, params=query, body=body)
     errcode = data.get('errcode', 0)
     if errcode in TOKEN_INVALID_ERRCODES:
         _clear_token(company, role)
         query['access_token'] = gettoken(company, role)
-        data = _http(method, endpoint, params=query, body=body)
+        data = _http(company, method, endpoint, params=query, body=body)
         errcode = data.get('errcode', 0)
     if errcode != 0:
         raise WecomApiError(endpoint, errcode, data.get('errmsg') or '')
@@ -385,6 +421,190 @@ def iter_user_ids(company, limit=10000):
             break
 
 
+def has_contacts_role(company):
+    """返回该公司是否配置了通讯录同步 Secret.
+
+    配置了通讯录同步 Secret 时走「双 Secret 模式」：``department/simplelist``
+    与 ``user/list_id`` 能看到应用可见范围之外的部门与成员，请求数也少。
+    未配置时走「应用模式」：只用应用 Secret 的 ``department/list`` 和
+    ``user/list``，范围等于应用可见范围，企业微信后台通讯录因此可以保持
+    可编辑。
+
+    :param company: 企业微信公司配置记录。
+    :return: 配置了通讯录同步 Secret 时返回 True，否则返回 False。
+    """
+    return bool(_role_secret(company, ROLE_CONTACTS))
+
+
+def _to_int(value):
+    """把企业微信返回的部门 ID 转为整数.
+
+    :param value: 接口返回的 ID，可能是整数、字符串、空值。
+    :return: 整数 ID；无法转换时返回 None。
+    """
+    if value is None or value == '':
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def department_values(value):
+    """把成员记录里的部门字段归一化为整数可迭代对象.
+
+    ``user/list_id`` 的 ``dept_user[].department`` 是单个整数，
+    ``user/list`` 的 ``department`` 是数组；两种形状都要兼容。
+
+    :param value: 接口返回的部门字段。
+    :return: 部门 ID 整数元组，非法值被丢弃。
+    """
+    if value is None:
+        return ()
+    if isinstance(value, (list, tuple, set)):
+        items = value
+    else:
+        items = (value,)
+    result = []
+    for item in items:
+        department_id = _to_int(item)
+        if department_id is not None:
+            result.append(department_id)
+    return tuple(result)
+
+
+def scope_department_ids(company, root_id):
+    """返回同步范围内的企业微信部门 ID 集合.
+
+    双 Secret 模式用 ``department/simplelist`` 一次取回整棵子树；应用模式
+    用 ``department/list``，按 ``parentid`` 从根部门向下展开，根部门不在
+    应用可见范围时报错，避免静默同步出一套空组织。
+
+    :param company: 企业微信公司配置记录。
+    :param root_id: 企业微信同步根部门 ID。
+    :return: 部门 ID 整数集合，包含根部门自身。
+    :raises UserError: 配置不完整、接口返回错误，或应用可见范围未覆盖根部门。
+    """
+    root_id = _to_int(root_id) or ROOT_DEPARTMENT_ID
+    if has_contacts_role(company):
+        department_ids = {
+            department_id
+            for department_id in (
+                _to_int(item)
+                for item in department_simplelist(company, root_id))
+            if department_id is not None
+        }
+    else:
+        children = _children_by_parent(department_list(company))
+        department_ids = _subtree_ids(company, children, root_id)
+    department_ids.add(root_id)
+    department_ids.discard(0)
+    return department_ids
+
+
+def _children_by_parent(departments):
+    """把 ``department/list`` 结果整理为父部门到子部门列表的映射.
+
+    :param departments: ``department/list`` 返回的部门字典列表。
+    :return: ``{父部门 ID: [子部门 ID, ...]}``。
+    """
+    children = {}
+    for department in departments:
+        department_id = _to_int(department.get('id'))
+        if department_id is None:
+            continue
+        parent_id = _to_int(department.get('parentid'))
+        children.setdefault(parent_id, []).append(department_id)
+    return children
+
+
+def _subtree_ids(company, children, root_id):
+    """按父部门映射展开根部门子树.
+
+    ``department/list`` 只返回应用可见范围内的部门，所以：根部门为 1 时
+    直接以可见范围全部部门作为同步范围；配置了非 1 的根部门且它不在可见
+    范围时无法安全推断范围，直接报错。
+
+    :param company: 企业微信公司配置记录，用于翻译错误信息。
+    :param dict children: ``_children_by_parent`` 的返回值。
+    :param int root_id: 企业微信同步根部门 ID。
+    :return: 部门 ID 整数集合。
+    :raises UserError: 根部门不在应用可见范围内。
+    """
+    visible_ids = {
+        department_id
+        for department_ids in children.values()
+        for department_id in department_ids
+    }
+    if root_id == ROOT_DEPARTMENT_ID:
+        return set(visible_ids)
+    if root_id not in visible_ids:
+        raise UserError(company.env._(
+            '企业微信同步根部门 %s 不在应用可见范围内，请先调整应用可见范围。',
+            root_id))
+    found = {root_id}
+    pending = [root_id]
+    while pending:
+        current = pending.pop()
+        for child_id in children.get(current, []):
+            if child_id in found:
+                continue
+            found.add(child_id)
+            pending.append(child_id)
+    return found
+
+
+def scope_members(company, scope_ids):
+    """读取同步范围内的成员及其部门关系.
+
+    双 Secret 模式用 ``user/list_id`` 游标拉全量再按范围过滤，详情留给应用
+    ``user/list`` 补齐（返回值的第二项为 None）；应用模式直接逐部门
+    ``user/list``，返回的成员记录本身就是详情，避免同一次同步重复调用接口。
+
+    :param company: 企业微信公司配置记录。
+    :param scope_ids: 同步范围内的企业微信部门 ID 集合。
+    :return: ``(authoritative, details)`` 二元组。``authoritative`` 为
+        ``{userid: {部门 ID, ...}}``，只含至少一个部门落在范围内的成员；
+        ``details`` 在应用模式下为 ``{userid: 成员详情}``，双 Secret 模式下
+        为 None。
+    :raises UserError: 配置不完整或接口返回错误。
+    """
+    scope_ids = set(scope_ids)
+    authoritative = {}
+    details = None
+    if has_contacts_role(company):
+        for member in iter_user_ids(company):
+            userid = (member.get('userid') or '').strip()
+            if not userid:
+                continue
+            authoritative.setdefault(userid, set()).update(
+                department_values(member.get('department')))
+    else:
+        details = {}
+        for department_id in sorted(scope_ids):
+            if department_id == ROOT_DEPARTMENT_ID:
+                continue
+            for member in user_list(company, department_id):
+                userid = (member.get('userid') or '').strip()
+                if not userid:
+                    continue
+                authoritative.setdefault(userid, set()).update(
+                    department_values(member.get('department')))
+                details.setdefault(userid, member)
+    authoritative = {
+        userid: departments
+        for userid, departments in authoritative.items()
+        if departments & scope_ids
+    }
+    if details is not None:
+        details = {
+            userid: details[userid]
+            for userid in authoritative
+            if userid in details
+        }
+    return authoritative, details
+
+
 def _error_info(error, default_endpoint):
     """把异常整理为联通测试的第一条错误信息.
 
@@ -472,8 +692,9 @@ def test_connection(company):
 
     :param company: 企业微信公司配置记录。
     :return: 包含 ``app_department_count``、``app_user_count``、
-        ``contacts_department_count``、``contacts_user_count`` 和
-        ``first_error`` 的字典；全部成功时 ``first_error`` 为 False。
+        ``contacts_department_count``、``contacts_user_count``、
+        ``contacts_mode``（``contacts`` 或 ``app``）和 ``first_error`` 的
+        字典；全部成功时 ``first_error`` 为 False。
     """
     company.ensure_one()
     result = {
@@ -481,6 +702,8 @@ def test_connection(company):
         'app_user_count': 0,
         'contacts_department_count': 0,
         'contacts_user_count': 0,
+        'contacts_mode': (
+            'contacts' if has_contacts_role(company) else 'app'),
         'first_error': False,
     }
 
@@ -494,14 +717,20 @@ def test_connection(company):
         result['first_error'] = _error_info(error, 'config')
 
     contacts_department_ids = set()
-    try:
-        root_id = company.wecom_sync_root_department_id or 1
-        contacts_department_ids = _contacts_department_ids(company, root_id)
-        result['contacts_department_count'] = len(contacts_department_ids)
-        result['contacts_user_count'] = _contacts_user_count(company)
-    except UserError as error:
-        if not result['first_error']:
-            result['first_error'] = _error_info(error, 'config')
+    if result['contacts_mode'] == 'app':
+        # 应用模式下通讯录侧没有独立数据源，范围与数量与应用侧同源。
+        result['contacts_department_count'] = result['app_department_count']
+        result['contacts_user_count'] = result['app_user_count']
+    else:
+        try:
+            root_id = company.wecom_sync_root_department_id or 1
+            contacts_department_ids = _contacts_department_ids(
+                company, root_id)
+            result['contacts_department_count'] = len(contacts_department_ids)
+            result['contacts_user_count'] = _contacts_user_count(company)
+        except UserError as error:
+            if not result['first_error']:
+                result['first_error'] = _error_info(error, 'config')
 
     if not result['first_error'] and contacts_department_ids:
         app_department_ids = {

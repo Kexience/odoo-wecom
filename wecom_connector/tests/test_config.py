@@ -107,7 +107,6 @@ class TestWecomConfig(TransactionCase):
         """配置齐全时同步与 SSO 校验都通过."""
         self._apply_full_config()
         self.company._check_wecom_config()
-        self.company._check_wecom_config(require_sso=True)
 
     def test_check_config_reports_missing_field(self):
         """缺少任一必填字段时抛出带字段名的用户错误."""
@@ -115,7 +114,6 @@ class TestWecomConfig(TransactionCase):
             ('wecom_corp_id', False, 'CorpID'),
             ('wecom_agent_id', 0, 'AgentID'),
             ('wecom_app_secret', False, '应用 Secret'),
-            ('wecom_contacts_secret', False, '通讯录同步 Secret'),
         ]
         for field_name, empty_value, label in cases:
             self._apply_full_config()
@@ -124,18 +122,16 @@ class TestWecomConfig(TransactionCase):
                 self.company._check_wecom_config()
             self.assertIn(label, str(caught.exception))
 
-    def test_check_config_for_sso_skips_contacts_secret(self):
-        """SSO 校验不要求通讯录同步 Secret，但仍要求应用 Secret."""
+    def test_check_config_allows_empty_contacts_secret(self):
+        """通讯录同步 Secret 可选：留空时走应用模式，不再报配置缺失."""
         self._apply_full_config()
         self.company.write({'wecom_contacts_secret': False})
-        self.company._check_wecom_config(require_sso=True)
-        with self.assertRaises(UserError) as caught:
-            self.company._check_wecom_config()
-        self.assertIn('通讯录同步 Secret', str(caught.exception))
+        self.company._check_wecom_config()
+        self.company._check_wecom_config(role='app')
 
         self.company.write({'wecom_app_secret': False})
         with self.assertRaises(UserError) as caught:
-            self.company._check_wecom_config(require_sso=True)
+            self.company._check_wecom_config()
         self.assertIn('应用 Secret', str(caught.exception))
 
     def test_check_config_app_role_skips_contacts_secret(self):
