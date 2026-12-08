@@ -34,6 +34,8 @@ class ResConfigSettings(models.TransientModel):
         related='company_id.wecom_create_users', readonly=False)
     wecom_sso_enabled = fields.Boolean(
         related='company_id.wecom_sso_enabled', readonly=False)
+    wecom_sso_auto_login = fields.Boolean(
+        related='company_id.wecom_sso_auto_login', readonly=False)
     wecom_sso_auto_create_users = fields.Boolean(
         related='company_id.wecom_sso_auto_create_users', readonly=False)
     wecom_job_number_attr = fields.Char(

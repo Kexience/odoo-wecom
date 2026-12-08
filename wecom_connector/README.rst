@@ -12,7 +12,7 @@ WeCom Connector
 
 - 在 ``res.company`` 增加企业微信 CorpID、应用 AgentID、应用 Secret、
   通讯录同步 Secret、同步根部门 ID、创建用户开关、SSO 开关、
-  SSO 自动建用户开关和工号属性名；
+  自动免登录开关、SSO 自动建用户开关和工号属性名；
 - 提供公司级校验方法 ``_check_wecom_config(require_sso=False, role=None)``，
   可按应用或通讯录角色分别检查必填配置，不访问网络；
 - 在「设置 → 通用设置 → 企业微信」按公司维护上述配置，并提供仅系统管理员
@@ -72,6 +72,8 @@ WeCom Connector
 - ``wecom_sync_root_department_id``：同步根部门 ID，默认 1（企业微信根部门）；
 - ``wecom_create_users``：人员同步时为已激活员工创建 Odoo 用户，默认关闭；
 - ``wecom_sso_enabled``：启用企业微信静默登录，默认关闭；
+- ``wecom_sso_auto_login``：企业微信客户端内打开 ``/odoo/...`` 时自动免登录，
+  默认关闭；关闭后仍可通过 Odoo 登录页的企业微信入口登录；
 - ``wecom_sso_auto_create_users``：首次静默登录时自动创建 Odoo 用户，默认关闭；
 - ``wecom_job_number_attr``：扩展属性中的工号属性名，默认 ``工号``。
 
@@ -177,6 +179,11 @@ CorpID 与对应 Secret 的 SHA-256 指纹，凭证明细变更后旧 token 自�
 
 同一个入口按 User-Agent 自动分流，不需要两套地址：
 
+- 企业微信客户端内直接打开 ``/odoo/...`` 后台链接时，若公司开启「企业微信内
+  自动免登录」，未登录请求自动重定向到 ``/wecom/login?next=...``，不必先
+  经过登录页；关闭时保持 Odoo 原有登录跳转，用户可在登录页点击
+  「企业微信登录」进入静默授权；普通浏览器、已登录用户和非 HTML 请求保持
+  原行为；
 - 企业微信客户端内打开（UA 含 ``wxwork``）跳转 ``snsapi_base`` 静默授权，
   不出现授权确认页，直接进入 Odoo；
 - 普通浏览器打开（Chrome、Edge、微信内置浏览器等）跳转企业微信扫码登录
@@ -188,9 +195,10 @@ CorpID 与对应 Secret 的 SHA-256 指纹，凭证明细变更后旧 token 自�
   ``/web/login`` 会在第三方登录按钮列表里多出「企业微信登录」（带企业微信
   图标，样式与 Passkey 等一致），并把站内 ``redirect`` 带进入口。
 
-- ``wecom_sso_enabled`` 默认关闭，按公司开启；``wecom_sso_auto_create_users``
-  默认关闭，开启后只对“已同步、``wecom_status=1``、无 ``user_id``”的员工
-  建普通内部用户，绝不授予管理员或人事管理组；
+- ``wecom_sso_enabled`` 默认关闭，按公司开启；``wecom_sso_auto_login`` 默认
+  关闭，开启后自动跳转静默登录；``wecom_sso_auto_create_users`` 默认关闭，
+  开启后只对“已同步、``wecom_status=1``、无 ``user_id``”的员工建普通内部
+  用户，绝不授予管理员或人事管理组；
 - ``next`` 只接受站内绝对路径并保存在服务端会话，非法值回退 ``/odoo``；
 - ``company_id`` 可选；不传时只有恰好一家公司启用 SSO 才自动选择，0 家
   或多于一家都返回 403；

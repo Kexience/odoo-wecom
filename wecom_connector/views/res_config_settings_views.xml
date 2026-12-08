@@ -69,6 +69,10 @@
                                  help="允许在企业微信内打开 /wecom/login 免密登录 Odoo。">
                             <field name="wecom_sso_enabled"/>
                         </setting>
+                        <setting id="wecom_sso_auto_login_setting" string="企业微信内自动免登录"
+                                 help="开启后，企业微信客户端打开 /odoo 后台链接时自动跳转静默登录；关闭后不自动跳转，需在 Odoo 登录页点击「企业微信登录」。">
+                            <field name="wecom_sso_auto_login"/>
+                        </setting>
                         <setting id="wecom_sso_auto_create_users_setting" string="SSO 首次登录自动建用户"
                                  help="企业微信用户首次静默登录时为其创建普通内部用户。">
                             <field name="wecom_sso_auto_create_users"/>

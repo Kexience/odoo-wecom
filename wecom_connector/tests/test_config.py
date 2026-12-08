@@ -38,6 +38,7 @@ class TestWecomConfig(TransactionCase):
             'wecom_sync_root_department_id': 1,
             'wecom_create_users': False,
             'wecom_sso_enabled': False,
+            'wecom_sso_auto_login': False,
             'wecom_sso_auto_create_users': False,
             'wecom_job_number_attr': '工号',
         }
@@ -55,6 +56,7 @@ class TestWecomConfig(TransactionCase):
         self.assertEqual(self.company.wecom_sync_root_department_id, 1)
         self.assertFalse(self.company.wecom_create_users)
         self.assertFalse(self.company.wecom_sso_enabled)
+        self.assertFalse(self.company.wecom_sso_auto_login)
         self.assertFalse(self.company.wecom_sso_auto_create_users)
         self.assertEqual(self.company.wecom_job_number_attr, '工号')
 
@@ -65,6 +67,7 @@ class TestWecomConfig(TransactionCase):
             'wecom_sync_root_department_id': 42,
             'wecom_create_users': True,
             'wecom_sso_enabled': True,
+            'wecom_sso_auto_login': True,
             'wecom_sso_auto_create_users': True,
             'wecom_job_number_attr': '员工编号',
         })
@@ -163,6 +166,7 @@ class TestWecomConfig(TransactionCase):
             'company_id': self.company.id,
         })
         self.assertFalse(settings.wecom_sso_enabled)
+        self.assertFalse(settings.wecom_sso_auto_login)
         self.assertFalse(settings.wecom_sso_auto_create_users)
         self.assertFalse(settings.wecom_create_users)
 
@@ -177,6 +181,7 @@ class TestWecomConfig(TransactionCase):
             'wecom_sync_root_department_id': 7,
             'wecom_create_users': True,
             'wecom_sso_enabled': True,
+            'wecom_sso_auto_login': True,
             'wecom_sso_auto_create_users': True,
             'wecom_job_number_attr': '员工编号',
         })
@@ -191,6 +196,7 @@ class TestWecomConfig(TransactionCase):
         self.assertEqual(self.company.wecom_sync_root_department_id, 7)
         self.assertTrue(self.company.wecom_create_users)
         self.assertTrue(self.company.wecom_sso_enabled)
+        self.assertTrue(self.company.wecom_sso_auto_login)
         self.assertTrue(self.company.wecom_sso_auto_create_users)
         self.assertEqual(self.company.wecom_job_number_attr, '员工编号')
 

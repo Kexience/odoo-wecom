@@ -57,6 +57,12 @@ class ResCompany(models.Model):
         string='启用企业微信静默登录',
         default=False,
         help='启用后允许在企业微信内打开 /wecom/login 免密登录 Odoo。')
+    wecom_sso_auto_login = fields.Boolean(
+        string='企业微信内自动免登录',
+        default=False,
+        help='启用后，企业微信客户端打开 /odoo 后台链接时自动跳转企业微信'
+             '静默登录；关闭后不自动跳转，用户需在 Odoo 登录页点击'
+             '「企业微信登录」。需先启用企业微信静默登录。')
     wecom_sso_auto_create_users = fields.Boolean(
         string='SSO 首次登录自动建用户',
         default=False,
@@ -124,7 +130,7 @@ class ResCompany(models.Model):
                 '企业微信配置不完整，缺少：%s', '、'.join(missing)))
 
     @api.model
-    def _wecom_login_entry(self, next_path=None):
+    def _wecom_login_entry(self, next_path=None, require_unique=False):
         """返回登录页可用的企业微信入口信息.
 
         ``web.login`` 模板调用本方法决定是否显示「企业微信扫码登录」按钮。
@@ -132,27 +138,31 @@ class ResCompany(models.Model):
         才返回入口；``next`` 只接受站内绝对路径，其余值交给控制器回退默认页。
 
         :param str next_path: 登录成功后的站内路径，可为空。
+        :param bool require_unique: 为真时要求恰好一家公司可用，用于没有
+            ``company_id`` 可传的自动跳转，避免多家公司时猜测目标公司。
         :return: 含 ``url`` 与 ``company_id`` 的字典；未启用时返回 False。
         """
-        for company in self.sudo().search(
-                [('wecom_sso_enabled', '=', True)], order='id'):
-            if not (company.wecom_corp_id or '').strip():
-                continue
-            if not company.wecom_agent_id:
-                continue
-            if not (company.wecom_app_secret or '').strip():
-                continue
-            params = {'company_id': company.id}
-            next_path = (next_path or '').strip()
-            if (next_path.startswith('/')
-                    and not next_path.startswith('//')
-                    and '\\' not in next_path):
-                params['next'] = next_path
-            return {
-                'company_id': company.id,
-                'url': f'/wecom/login?{urlencode(params)}',
-            }
-        return False
+        companies = self.sudo().search(
+            [('wecom_sso_enabled', '=', True)], order='id')
+        eligible = companies.filtered(
+            lambda company: (company.wecom_corp_id or '').strip()
+            and company.wecom_agent_id
+            and (company.wecom_app_secret or '').strip())
+        if not eligible:
+            return False
+        if require_unique and len(eligible) > 1:
+            return False
+        company = eligible[0]
+        params = {'company_id': company.id}
+        next_path = (next_path or '').strip()
+        if (next_path.startswith('/')
+                and not next_path.startswith('//')
+                and '\\' not in next_path):
+            params['next'] = next_path
+        return {
+            'company_id': company.id,
+            'url': f'/wecom/login?{urlencode(params)}',
+        }
 
     @api.model
     def _cron_wecom_sync_employees(self):

@@ -48,11 +48,12 @@ class WecomSsoTestBase(HttpCase):
         cls.internal_group = cls.env.ref('base.group_user')
         cls.portal_group = cls.env.ref('base.group_portal')
 
-    def _enable_sso(self, company=None, auto_create=False):
-        """启用指定公司的静默登录与可选自动建用户."""
+    def _enable_sso(self, company=None, auto_create=False, auto_login=False):
+        """启用指定公司的静默登录、可选自动建用户和自动免登录."""
         (company or self.company).write({
             'wecom_sso_enabled': True,
             'wecom_sso_auto_create_users': auto_create,
+            'wecom_sso_auto_login': auto_login,
         })
 
     def _create_company(self, name, corp_id, sso_enabled=False):
