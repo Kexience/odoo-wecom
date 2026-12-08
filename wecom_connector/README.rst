@@ -185,8 +185,8 @@ CorpID 与对应 Secret 的 SHA-256 指纹，凭证明细变更后旧 token 自�
 - 扫码登录与静默授权共用 ``state``、回调、身份映射、MFA 与错误页；扫码
   登录同样要求可信域名已包含当前站点域名；
 - 启用 SSO 且 CorpID、AgentID、应用 Secret 齐全时，Odoo 登录页
-  ``/web/login`` 会多出「企业微信扫码登录」按钮，并把站内 ``redirect``
-  带进入口。
+  ``/web/login`` 会在第三方登录按钮列表里多出「企业微信登录」（带企业微信
+  图标，样式与 Passkey 等一致），并把站内 ``redirect`` 带进入口。
 
 - ``wecom_sso_enabled`` 默认关闭，按公司开启；``wecom_sso_auto_create_users``
   默认关闭，开启后只对“已同步、``wecom_status=1``、无 ``user_id``”的员工

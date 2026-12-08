@@ -281,25 +281,33 @@ class TestWecomQrLogin(WecomSsoTestBase):
 
 
 class TestWecomLoginEntry(WecomSsoTestBase):
-    """Odoo 登录页上的企业微信扫码入口."""
+    """Odoo 登录页上的企业微信入口."""
 
     def test_login_page_shows_entry_when_enabled(self):
-        """启用静默登录且配置齐全时登录页出现扫码入口."""
+        """启用登录且配置齐全时登录页出现带图标的入口."""
         self._enable_sso()
         page = self.url_open('/web/login')
 
         self.assertEqual(page.status_code, 200)
-        self.assertIn('企业微信扫码登录', page.text)
+        self.assertIn('企业微信登录', page.text)
         self.assertIn(
             f'/wecom/login?company_id={self.company.id}', page.text)
+        # 与 Passkey 等第三方登录同一套 list-group 样式与图标
+        self.assertIn('fa-weixin', page.text)
+        self.assertIn('wecom_login_link list-group-item', page.text)
+        # 企业微信排在 Passkey 之前
+        self.assertLess(
+            page.text.index('wecom_login_link'),
+            page.text.index('passkey_login_link'))
 
     def test_login_page_hides_entry_when_disabled(self):
-        """未启用静默登录时登录页不出现扫码入口."""
+        """未启用登录时不出现企业微信入口."""
         self._enable_sso()
         self.company.wecom_sso_enabled = False
         page = self.url_open('/web/login')
 
-        self.assertNotIn('企业微信扫码登录', page.text)
+        self.assertNotIn('企业微信登录', page.text)
+        self.assertNotIn('wecom_login_link', page.text)
 
     def test_entry_keeps_only_internal_redirect(self):
         """登录页把站内 redirect 带进入口，站外地址不带."""

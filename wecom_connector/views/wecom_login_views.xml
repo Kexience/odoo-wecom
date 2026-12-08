@@ -1,13 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- 登录页企业微信入口：企业微信客户端内静默登录，浏览器打开扫码登录。 -->
+    <!-- 登录页企业微信入口：与企业微信客户端/浏览器分流规则一致，
+         复用 web.login_oauth 的按钮列表，尺寸与图标同 Passkey 等第三方登录。 -->
     <template id="view_web_login_wecom_entry" name="WeCom login entry"
-              inherit_id="web.login">
-        <xpath expr="//div[hasclass('oe_login_buttons')]" position="inside">
+              inherit_id="web.login_oauth" priority="15">
+        <xpath expr="//t[@t-set='auth_btns']" position="after">
+            <!-- wecom_body 用纯文本，便于翻译 -->
+            <t t-set="wecom_body">企业微信登录</t>
             <t t-set="wecom_login_entry" t-value="request.env['res.company'].sudo()._wecom_login_entry(request.params.get('redirect'))"/>
-            <a t-if="wecom_login_entry" t-att-href="wecom_login_entry['url']" class="btn btn-secondary w-100 mt-2">
-                企业微信扫码登录
-            </a>
+            <t t-set="wecom_btn" t-value="[{'css_class': 'fa fa-weixin', 'body': wecom_body, 'list_item_class': 'wecom_login_link', 'auth_link': wecom_login_entry['url']}] if wecom_login_entry else []"/>
+            <!-- 企业微信是主登录方式，排在其他第三方登录之前 -->
+            <t t-set="auth_btns" t-value="wecom_btn + auth_btns"/>
+        </xpath>
+        <xpath expr="//div[hasclass('list-group')]" position="attributes">
+            <attribute name="class" add="gap-2" separator=" "/>
+        </xpath>
+        <!-- Bootstrap 的 list-group 默认把相邻项拼成一条：去掉上边框、只给首尾圆角。
+             登录页要把各登录方式显示成互相独立的按钮，这里在本模板内局部覆盖。 -->
+        <xpath expr="//div[hasclass('list-group')]" position="inside">
+            <style>
+                .o_login_auth .list-group-item {
+                    border-radius: var(--bs-border-radius);
+                }
+                .o_login_auth .list-group-item + .list-group-item {
+                    border-top-width: var(--bs-border-width);
+                }
+            </style>
         </xpath>
     </template>
 </odoo>
